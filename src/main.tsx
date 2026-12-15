@@ -11350,83 +11350,82 @@ function App() {
     };
   }, []);
 
+  const hasSyncedSessionRef = React.useRef<string | null>(null);
+
   useEffect(() => {
     let active = true;
 
-    const refreshActivity = () => {
+    const refreshLocalActivity = () => {
       const current = getCurrentGoogleUser();
       setUserActivities(getUserActivityHistory(current?.email));
-
-      if (supabase && current) {
-        void getActiveSupabaseSession().then(async (session) => {
-          if (!active || !session?.user) {
-            if (active) setSupabaseConnected(false);
-            return;
-          }
-          if (active) setSupabaseConnected(true);
-          if (active) setIsLoadingHistory(true);
-          const [dbProfile, dbHistory, hasAdminClaim] = await Promise.all([
-            fetchQodnProfile(session.user.id),
-            fetchQodnHistory(session.user.id),
-            checkSupabaseAdminRole(),
-          ]);
-          if (!active) return;
-          setIsLoadingHistory(false);
-          setIsAdminUser(hasAdminClaim);
-          if (dbProfile) {
-            setUserRevokedState({
-              revoked: Boolean(dbProfile.is_revoked),
-              reason: dbProfile.revoke_reason || undefined,
-            });
-            setUserApprovedState(hasAdminClaim || dbProfile.is_approved !== false);
-            const hydrated = mapSupabaseUserToProfile(session.user, dbProfile);
-            setGoogleUser((prev) => {
-              if (
-                prev &&
-                prev.name === hydrated.name &&
-                prev.companyName === hydrated.companyName &&
-                prev.profileCompleted === hydrated.profileCompleted
-              ) {
-                return prev;
-              }
-              return hydrated;
-            });
-          }
-          if (!hasAdminClaim) {
-            void getDeviceFingerprint().then(async (fp) => {
-              const devCheck = await registerQodnDevice(fp.fingerprint);
-              if (active && !devCheck.allowed) {
-                setDeviceLimitState({ blocked: true, reason: devCheck.reason });
-              } else if (active) {
-                setDeviceLimitState({ blocked: false });
-              }
-            });
-          }
-          if (dbHistory.length > 0) {
-            setUserActivities(dbHistory);
-          }
-        });
-      }
     };
-    refreshActivity();
-    window.addEventListener("qodn-activity-updated", refreshActivity);
-    const authSub = supabase
-      ? supabase.auth.onAuthStateChange((event, session) => {
-          if (!active) return;
-          if (event === "SIGNED_OUT") {
-            setSupabaseConnected(false);
-            return;
-          }
-          if (session?.user) {
-            setSupabaseConnected(true);
-            refreshActivity();
-          }
-        }).data.subscription
-      : null;
+
+    const syncSupabaseOnce = () => {
+      const current = getCurrentGoogleUser();
+      if (!current) {
+        hasSyncedSessionRef.current = null;
+        return;
+      }
+      if (!supabase) return;
+      if (hasSyncedSessionRef.current === current.email) return;
+
+      void getActiveSupabaseSession().then(async (session) => {
+        if (!active || !session?.user) {
+          if (active) setSupabaseConnected(false);
+          return;
+        }
+        hasSyncedSessionRef.current = current.email;
+        if (active) setSupabaseConnected(true);
+        if (active) setIsLoadingHistory(true);
+        const [dbProfile, dbHistory, hasAdminClaim] = await Promise.all([
+          fetchQodnProfile(session.user.id),
+          fetchQodnHistory(session.user.id),
+          checkSupabaseAdminRole(),
+        ]);
+        if (!active) return;
+        setIsLoadingHistory(false);
+        setIsAdminUser(hasAdminClaim);
+        if (dbProfile) {
+          setUserRevokedState({
+            revoked: Boolean(dbProfile.is_revoked),
+            reason: dbProfile.revoke_reason || undefined,
+          });
+          setUserApprovedState(hasAdminClaim || dbProfile.is_approved !== false);
+          const hydrated = mapSupabaseUserToProfile(session.user, dbProfile);
+          setGoogleUser((prev) => {
+            if (
+              prev &&
+              prev.name === hydrated.name &&
+              prev.companyName === hydrated.companyName &&
+              prev.profileCompleted === hydrated.profileCompleted
+            ) {
+              return prev;
+            }
+            return hydrated;
+          });
+        }
+        if (!hasAdminClaim) {
+          void getDeviceFingerprint().then(async (fp) => {
+            const devCheck = await registerQodnDevice(fp.fingerprint);
+            if (active && !devCheck.allowed) {
+              setDeviceLimitState({ blocked: true, reason: devCheck.reason });
+            } else if (active) {
+              setDeviceLimitState({ blocked: false });
+            }
+          });
+        }
+        if (dbHistory.length > 0) {
+          setUserActivities(dbHistory);
+        }
+      });
+    };
+
+    refreshLocalActivity();
+    syncSupabaseOnce();
+    window.addEventListener("qodn-activity-updated", refreshLocalActivity);
     return () => {
       active = false;
-      window.removeEventListener("qodn-activity-updated", refreshActivity);
-      authSub?.unsubscribe();
+      window.removeEventListener("qodn-activity-updated", refreshLocalActivity);
     };
   }, [googleUser?.email]);
 
